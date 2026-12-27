@@ -81,6 +81,10 @@ private val LightPalette = Palette(
 private val LocalPalette = compositionLocalOf { DarkPalette }
 private val Accent = Color(0xFF3FB96F)
 private val Estimated = Color(0xFFE3B341)
+private val FULL_MONTH_NAMES = listOf(
+    "January", "February", "March", "April", "May", "June",
+    "July", "August", "September", "October", "November", "December",
+)
 
 private enum class Screen { HOME, SIGN_IN, REGISTER, CABINET, FORECAST }
 
@@ -415,6 +419,7 @@ private fun ForecastScreen(positions: List<Position>) {
     var months by remember { mutableStateOf(6) }
     val payouts = remember(positions.toList(), months) { forecastPayouts(positions, months) }
     val startMonth = remember { Calendar.getInstance().get(Calendar.MONTH) }
+    val startYear = remember { Calendar.getInstance().get(Calendar.YEAR) }
 
     LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item {
@@ -454,17 +459,52 @@ private fun ForecastScreen(positions: List<Position>) {
         }
         items((0 until months).toList()) { offset ->
             val rows = payouts.filter { it.monthOffset == offset }
-            val declared = rows.filter { it.declared }.sumOf { it.amount }
-            val estimated = rows.filter { !it.declared }.sumOf { it.amount }
+                .sortedWith(compareBy({ it.day }, { it.symbol }))
+            val monthIndex = (startMonth + offset) % 12
+            val year = startYear + (startMonth + offset) / 12
             Card(colors = CardDefaults.cardColors(containerColor = palette.surface)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(14.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text(MONTH_NAMES[(startMonth + offset) % 12], fontWeight = FontWeight.Bold)
-                    Text("declared " + money(declared), color = palette.muted, fontSize = 13.sp)
-                    Text("estimated " + money(estimated), color = palette.muted, fontSize = 13.sp)
-                    Text("$" + money(declared + estimated), fontWeight = FontWeight.Bold)
+                Column(modifier = Modifier.padding(14.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            FULL_MONTH_NAMES[monthIndex] + " " + year,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            "$" + money(rows.sumOf { it.amount }),
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                    if (rows.isEmpty()) {
+                        Spacer(Modifier.height(6.dp))
+                        Text("No payouts", color = palette.muted, fontSize = 13.sp)
+                    }
+                    rows.forEach { payout ->
+                        Spacer(Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                MONTH_NAMES[monthIndex] + " " + payout.day,
+                                color = palette.muted, fontSize = 13.sp,
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Box(
+                                    Modifier.size(8.dp).clip(CircleShape)
+                                        .background(if (payout.declared) Accent else Estimated),
+                                )
+                                Text(payout.symbol, fontSize = 13.sp)
+                            }
+                            Text("$" + money(payout.amount), fontSize = 13.sp)
+                        }
+                    }
                 }
             }
         }
@@ -533,11 +573,21 @@ private fun PayoutChart(payouts: List<Payout>, months: Int) {
         map.values.toList()
     }
     val peak = buckets.maxOf { it.declared + it.estimated }
-    // Round the scale up to a nice ceiling so gridlines read cleanly.
+    // Nice ceiling strictly above the peak (with headroom), so no bar
+    // can ever reach or cross the top of the plot area.
     val scaleMax = remember(peak) {
-        var step = 10.0
-        while (step * 4 < peak) step *= 2
-        if (step * 2 >= peak) step else step * 2
+        val target = peak * 1.15
+        var magnitude = 1.0
+        while (magnitude * 10 <= target) magnitude *= 10
+        val mantissa = target / magnitude
+        val nice = when {
+            mantissa <= 1.0 -> 1.0
+            mantissa <= 2.0 -> 2.0
+            mantissa <= 2.5 -> 2.5
+            mantissa <= 5.0 -> 5.0
+            else -> 10.0
+        }
+        nice * magnitude
     }
 
     Column(modifier = Modifier.padding(14.dp)) {
@@ -578,7 +628,8 @@ private fun PayoutChart(payouts: List<Payout>, months: Int) {
                     end = Offset(leftPad + plotW, gy),
                     strokeWidth = if (i == 0) 2f else 1.5f,
                 )
-                val label = "$" + amount.toInt().toString()
+                val label = "$" + if (amount % 1.0 == 0.0) amount.toInt().toString()
+                    else String.format(Locale.US, "%.1f", amount)
                 drawContext.canvas.nativeCanvas.drawText(
                     label,
                     leftPad - 8.dp.toPx() - labelPaint.measureText(label),
@@ -589,15 +640,6 @@ private fun PayoutChart(payouts: List<Payout>, months: Int) {
 
             // Month separators and one large label per month span.
             for (offset in 0 until months) {
-                val mx = x(monthStart[offset].toFloat())
-                if (offset > 0) {
-                    drawLine(
-                        color = palette.surface2,
-                        start = Offset(mx, topPad),
-                        end = Offset(mx, baseline),
-                        strokeWidth = 1.5f,
-                    )
-                }
                 val label = MONTH_NAMES[(startMonth + offset) % 12]
                 val center = x(monthStart[offset] + monthDays[offset] / 2f)
                 drawContext.canvas.nativeCanvas.drawText(
@@ -645,6 +687,17 @@ private fun PayoutChart(payouts: List<Payout>, months: Int) {
                         restore()
                     }
                 }
+            }
+            // Month separators on top of the bars: a clear contrasting
+            // line at every month boundary, all horizons.
+            for (offset in 1 until months) {
+                val mx = x(monthStart[offset].toFloat())
+                drawLine(
+                    color = palette.muted.copy(alpha = 0.75f),
+                    start = Offset(mx, topPad),
+                    end = Offset(mx, baseline),
+                    strokeWidth = 2.dp.toPx(),
+                )
             }
         }
         Spacer(Modifier.height(6.dp))
