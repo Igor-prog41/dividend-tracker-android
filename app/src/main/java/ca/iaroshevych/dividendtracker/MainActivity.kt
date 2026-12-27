@@ -42,6 +42,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -240,6 +242,26 @@ private fun CabinetScreen(
             )
             Spacer(Modifier.height(6.dp))
         }
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = Surface2)) {
+                Column(modifier = Modifier.padding(14.dp)) {
+                    Text(
+                        "Current market value: $" + money(positions.sumOf { it.value }),
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        "Expected dividends / year: $" +
+                            money(positions.sumOf { it.annualDividends }),
+                        color = Muted,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Button(
+                        onClick = onForecast,
+                        colors = ButtonDefaults.buttonColors(containerColor = Accent),
+                    ) { Text("Forecast payouts", color = Color(0xFF08130C)) }
+                }
+            }
+        }
         items(positions, key = { it.symbol }) { p ->
             Card(colors = CardDefaults.cardColors(containerColor = SurfaceColor)) {
                 Column(modifier = Modifier.padding(14.dp)) {
@@ -254,7 +276,7 @@ private fun CabinetScreen(
                         Column(horizontalAlignment = Alignment.End) {
                             Text("$" + money(p.value), fontWeight = FontWeight.Bold)
                             Text(
-                                "price " + money(p.price) + " · yield " +
+                                "Price $" + money(p.price) + " (" + p.priceDate + ") · yield " +
                                     String.format(Locale.US, "%.1f", p.yieldPct) + "%",
                                 color = Muted, fontSize = 12.sp,
                             )
@@ -299,24 +321,11 @@ private fun CabinetScreen(
             }
         }
         item {
-            Card(colors = CardDefaults.cardColors(containerColor = Surface2)) {
-                Column(modifier = Modifier.padding(14.dp)) {
-                    Text(
-                        "Current market value: $" + money(positions.sumOf { it.value }),
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Text(
-                        "Expected dividends / year: $" +
-                            money(positions.sumOf { it.annualDividends }),
-                        color = Muted,
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    Button(
-                        onClick = onForecast,
-                        colors = ButtonDefaults.buttonColors(containerColor = Accent),
-                    ) { Text("Forecast payouts", color = Color(0xFF08130C)) }
-                }
-            }
+            Text(
+                "Demo data, not investment advice. Prices show the date they are actual for.",
+                color = Muted, fontSize = 12.sp,
+                modifier = Modifier.padding(vertical = 4.dp),
+            )
         }
     }
 
@@ -376,7 +385,7 @@ private fun ForecastScreen(positions: List<Position>) {
             }
             Spacer(Modifier.height(8.dp))
             Card(colors = CardDefaults.cardColors(containerColor = SurfaceColor)) {
-                PayoutChart(payouts = payouts, startMonth = startMonth)
+                PayoutChart(payouts = payouts, months = months)
             }
             Spacer(Modifier.height(8.dp))
         }
@@ -399,62 +408,189 @@ private fun ForecastScreen(positions: List<Position>) {
     }
 }
 
+/**
+ * Calendar-axis chart: bars sit on their payout dates with empty gaps,
+ * not evenly spaced. Aggregation by horizon: 3 months = one column per
+ * day, 6 months = weekly columns, 12 months = four weekly columns per
+ * month. Dollar scale with gridlines on the left, one large month label
+ * under each month span. Declared (green) stacks below estimated
+ * (yellow, hatched).
+ */
 @Composable
-private fun PayoutChart(payouts: List<Payout>, startMonth: Int) {
+private fun PayoutChart(payouts: List<Payout>, months: Int) {
     if (payouts.isEmpty()) {
         Text("No payouts in this horizon.", color = Muted, modifier = Modifier.padding(16.dp))
         return
     }
-    val peak = payouts.maxOf { it.amount }
+    val cal = remember { Calendar.getInstance() }
+    val startMonth = cal.get(Calendar.MONTH)
+    val startYear = cal.get(Calendar.YEAR)
+
+    // Days in each horizon month, and the day offset where it starts.
+    val monthDays = remember(months) {
+        (0 until months).map { offset ->
+            val c = Calendar.getInstance()
+            c.set(startYear, startMonth + offset, 1)
+            c.getActualMaximum(Calendar.DAY_OF_MONTH)
+        }
+    }
+    val monthStart = remember(months) {
+        var acc = 0
+        monthDays.map { d -> val s = acc; acc += d; s }
+    }
+    val totalDays = monthDays.sum()
+
+    // Bucket payouts: start day offset + span in days + declared/estimated.
+    data class Bucket(val startDay: Int, val spanDays: Int, val declared: Double, val estimated: Double)
+    val buckets = remember(payouts, months) {
+        val map = sortedMapOf<Int, Bucket>()
+        for (p in payouts) {
+            val dayOfHorizon = monthStart[p.monthOffset] + (p.day - 1).coerceIn(0, monthDays[p.monthOffset] - 1)
+            val (bucketStart, span) = when (months) {
+                3 -> dayOfHorizon to 1
+                6 -> (dayOfHorizon / 7 * 7) to 7
+                else -> {
+                    // Four weekly columns per month: days 1-7, 8-14, 15-21, 22-end.
+                    val weekInMonth = ((p.day - 1) / 7).coerceAtMost(3)
+                    val start = monthStart[p.monthOffset] + weekInMonth * 7
+                    val spanDays = if (weekInMonth < 3) 7
+                        else monthDays[p.monthOffset] - 21
+                    start to spanDays
+                }
+            }
+            val old = map[bucketStart]
+            map[bucketStart] = Bucket(
+                startDay = bucketStart,
+                spanDays = span,
+                declared = (old?.declared ?: 0.0) + if (p.declared) p.amount else 0.0,
+                estimated = (old?.estimated ?: 0.0) + if (p.declared) 0.0 else p.amount,
+            )
+        }
+        map.values.toList()
+    }
+    val peak = buckets.maxOf { it.declared + it.estimated }
+    // Round the scale up to a nice ceiling so gridlines read cleanly.
+    val scaleMax = remember(peak) {
+        var step = 10.0
+        while (step * 4 < peak) step *= 2
+        if (step * 2 >= peak) step else step * 2
+    }
+
     Column(modifier = Modifier.padding(14.dp)) {
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(220.dp),
+                .height(260.dp),
         ) {
-            val slot = size.width / payouts.size
-            val barWidth = (slot * 0.62f).coerceAtMost(56f)
-            payouts.forEachIndexed { i, p ->
-                val h = (p.amount / peak).toFloat() * (size.height - 24f)
-                val x = slot * i + (slot - barWidth) / 2f
-                val top = size.height - h
-                val color = if (p.declared) Accent else Estimated
-                drawRoundRect(
-                    color = color,
-                    topLeft = Offset(x, top),
-                    size = androidx.compose.ui.geometry.Size(barWidth, h),
-                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(6f, 6f),
+            val leftPad = 52.dp.toPx()
+            val bottomPad = 30.dp.toPx()
+            val topPad = 8.dp.toPx()
+            val plotW = size.width - leftPad - 6.dp.toPx()
+            val plotH = size.height - bottomPad - topPad
+            val baseline = topPad + plotH
+            fun x(day: Float) = leftPad + day / totalDays * plotW
+            fun y(amount: Double) = baseline - (amount / scaleMax).toFloat() * plotH
+
+            val labelPaint = android.graphics.Paint().apply {
+                color = Muted.toArgb()
+                textSize = 12.dp.toPx()
+                isAntiAlias = true
+            }
+            val monthPaint = android.graphics.Paint().apply {
+                color = TextColor.toArgb()
+                textSize = 15.dp.toPx()
+                isAntiAlias = true
+                typeface = android.graphics.Typeface.DEFAULT_BOLD
+            }
+
+            // Dollar scale: gridlines + labels from zero upward.
+            val gridSteps = 4
+            for (i in 0..gridSteps) {
+                val amount = scaleMax * i / gridSteps
+                val gy = y(amount)
+                drawLine(
+                    color = if (i == 0) Muted else Surface2,
+                    start = Offset(leftPad, gy),
+                    end = Offset(leftPad + plotW, gy),
+                    strokeWidth = if (i == 0) 2f else 1.5f,
                 )
-                if (!p.declared) {
-                    // Simple hatching over estimated bars.
-                    var hx = x - h
-                    while (hx < x + barWidth) {
-                        drawLine(
-                            color = Color(0xFFC79A2E),
-                            start = Offset(hx.coerceIn(x, x + barWidth), size.height),
-                            end = Offset((hx + h).coerceIn(x, x + barWidth), top),
-                            strokeWidth = 3f,
-                        )
-                        hx += 14f
+                val label = "$" + amount.toInt().toString()
+                drawContext.canvas.nativeCanvas.drawText(
+                    label,
+                    leftPad - 8.dp.toPx() - labelPaint.measureText(label),
+                    gy + labelPaint.textSize / 3,
+                    labelPaint,
+                )
+            }
+
+            // Month separators and one large label per month span.
+            for (offset in 0 until months) {
+                val mx = x(monthStart[offset].toFloat())
+                if (offset > 0) {
+                    drawLine(
+                        color = Surface2,
+                        start = Offset(mx, topPad),
+                        end = Offset(mx, baseline),
+                        strokeWidth = 1.5f,
+                    )
+                }
+                val label = MONTH_NAMES[(startMonth + offset) % 12]
+                val center = x(monthStart[offset] + monthDays[offset] / 2f)
+                drawContext.canvas.nativeCanvas.drawText(
+                    label,
+                    center - monthPaint.measureText(label) / 2,
+                    baseline + 22.dp.toPx(),
+                    monthPaint,
+                )
+            }
+
+            // Bars on their calendar positions, declared below estimated.
+            for (b in buckets) {
+                val spanW = b.spanDays.toFloat() / totalDays * plotW
+                val barW = (spanW * 0.72f).coerceAtLeast(3.dp.toPx())
+                val bx = x(b.startDay.toFloat()) + (spanW - barW) / 2f
+                if (b.declared > 0) {
+                    drawRect(
+                        color = Accent,
+                        topLeft = Offset(bx, y(b.declared)),
+                        size = androidx.compose.ui.geometry.Size(barW, baseline - y(b.declared)),
+                    )
+                }
+                if (b.estimated > 0) {
+                    val top = y(b.declared + b.estimated)
+                    val bottom = y(b.declared)
+                    drawRect(
+                        color = Estimated,
+                        topLeft = Offset(bx, top),
+                        size = androidx.compose.ui.geometry.Size(barW, bottom - top),
+                    )
+                    // Hatching clipped to the estimated segment.
+                    with(drawContext.canvas) {
+                        save()
+                        clipRect(androidx.compose.ui.geometry.Rect(bx, top, bx + barW, bottom))
+                        var hx = bx - (bottom - top)
+                        while (hx < bx + barW) {
+                            drawLine(
+                                color = Color(0xFFC79A2E),
+                                start = Offset(hx, bottom),
+                                end = Offset(hx + (bottom - top), top),
+                                strokeWidth = 3f,
+                            )
+                            hx += 12f
+                        }
+                        restore()
                     }
                 }
             }
         }
-        Spacer(Modifier.height(4.dp))
-        Row(modifier = Modifier.fillMaxWidth()) {
-            payouts.forEach { p ->
-                Text(
-                    MONTH_NAMES[(startMonth + p.monthOffset) % 12] + " " + p.day,
-                    color = Muted,
-                    fontSize = 9.sp,
-                    maxLines = 1,
-                    modifier = Modifier.weight(1f),
-                )
-            }
-        }
         Spacer(Modifier.height(6.dp))
+        val aggregation = when (months) {
+            3 -> "One column per payout day."
+            6 -> "Payouts summed by week."
+            else -> "Four weekly columns per month."
+        }
         Text(
-            "One bar per payout. Total: $" + money(payouts.sumOf { it.amount }),
+            aggregation + " Total: $" + money(payouts.sumOf { it.amount }),
             color = Muted, fontSize = 13.sp,
         )
     }

@@ -10,6 +10,9 @@ data class Position(
     val name: String,
     val quantity: Int,
     val price: Double,
+    /** Date the price is actual for, e.g. "Dec 22". Per ticker: a partial
+     * refresh (some prices fresh, some a week old) is normal and labelled. */
+    val priceDate: String,
     val yieldPct: Double,
     /** Dividend per share for one payment. */
     val dividendPerPayment: Double,
@@ -41,16 +44,16 @@ interface DividendRepository {
 
 class DemoRepository : DividendRepository {
     override fun demoPositions(): List<Position> = listOf(
-        Position("TD.TO", "Toronto-Dominion Bank", 50, 112.40, 4.1, 1.16, 3, 0, 31, true),
-        Position("RY.TO", "Royal Bank of Canada", 40, 178.20, 4.2, 1.89, 3, 1, 24, true),
-        Position("NA.TO", "National Bank of Canada", 30, 138.50, 4.1, 1.43, 3, 1, 1, true),
-        Position("FTS.TO", "Fortis", 60, 68.90, 3.9, 0.665, 3, 2, 1, true),
-        Position("BMO.TO", "Bank of Montreal", 25, 145.00, 4.5, 1.63, 3, 1, 26, false),
-        Position("TRP.TO", "TC Energy", 45, 74.00, 4.6, 0.85, 3, 0, 31, false),
-        Position("GWO.TO", "Great-West Lifeco", 35, 52.00, 4.7, 0.61, 3, 2, 31, false),
-        Position("FTT.TO", "Finning International", 20, 52.00, 3.4, 0.445, 3, 2, 12, false),
-        Position("TQCD.TO", "TD Canadian Dividend ETF", 300, 29.10, 2.9, 0.07, 1, 0, 8, false),
-        Position("VDY.TO", "Vanguard FTSE Cdn High Div Yield", 100, 77.65, 3.7, 0.24, 1, 0, 8, false),
+        Position("TD.TO", "Toronto-Dominion Bank", 50, 112.40, "Dec 22", 4.1, 1.16, 3, 0, 31, true),
+        Position("RY.TO", "Royal Bank of Canada", 40, 178.20, "Dec 22", 4.2, 1.89, 3, 1, 24, true),
+        Position("NA.TO", "National Bank of Canada", 30, 138.50, "Dec 19", 4.1, 1.43, 3, 1, 1, true),
+        Position("FTS.TO", "Fortis", 60, 68.90, "Dec 18", 3.9, 0.665, 3, 2, 1, true),
+        Position("BMO.TO", "Bank of Montreal", 25, 145.00, "Dec 22", 4.5, 1.63, 3, 1, 26, false),
+        Position("TRP.TO", "TC Energy", 45, 74.00, "Dec 15", 4.6, 0.85, 3, 0, 31, false),
+        Position("GWO.TO", "Great-West Lifeco", 35, 52.00, "Dec 19", 4.7, 0.61, 3, 2, 31, false),
+        Position("FTT.TO", "Finning International", 20, 52.00, "Dec 12", 3.4, 0.445, 3, 2, 12, false),
+        Position("TQCD.TO", "TD Canadian Dividend ETF", 300, 29.10, "Dec 22", 2.9, 0.07, 1, 0, 8, false),
+        Position("VDY.TO", "Vanguard FTSE Cdn High Div Yield", 100, 77.65, "Dec 20", 3.7, 0.24, 1, 0, 8, false),
     )
 }
 
