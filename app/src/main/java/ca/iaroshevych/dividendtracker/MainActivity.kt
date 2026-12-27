@@ -31,6 +31,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -50,11 +53,32 @@ import androidx.compose.ui.unit.sp
 import java.util.Calendar
 import java.util.Locale
 
-private val Bg = Color(0xFF0F1419)
-private val SurfaceColor = Color(0xFF1A2129)
-private val Surface2 = Color(0xFF222C37)
-private val TextColor = Color(0xFFE8EEF4)
-private val Muted = Color(0xFF93A3B3)
+/** Theme palette. Accents (declared green, estimated yellow) are shared. */
+private data class Palette(
+    val bg: Color,
+    val surface: Color,
+    val surface2: Color,
+    val text: Color,
+    val muted: Color,
+)
+
+private val DarkPalette = Palette(
+    bg = Color(0xFF0F1419),
+    surface = Color(0xFF1A2129),
+    surface2 = Color(0xFF222C37),
+    text = Color(0xFFE8EEF4),
+    muted = Color(0xFF93A3B3),
+)
+
+private val LightPalette = Palette(
+    bg = Color(0xFFF4F6F8),
+    surface = Color(0xFFFFFFFF),
+    surface2 = Color(0xFFE3EAF0),
+    text = Color(0xFF16202A),
+    muted = Color(0xFF5A6B7A),
+)
+
+private val LocalPalette = compositionLocalOf { DarkPalette }
 private val Accent = Color(0xFF3FB96F)
 private val Estimated = Color(0xFFE3B341)
 
@@ -64,18 +88,41 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val repository: DividendRepository = DemoRepository()
+        val prefs = getSharedPreferences("settings", MODE_PRIVATE)
         setContent {
-            MaterialTheme(
-                colorScheme = darkColorScheme(
+            var darkTheme by remember {
+                mutableStateOf(prefs.getBoolean("dark_theme", true))
+            }
+            val palette = if (darkTheme) DarkPalette else LightPalette
+            val scheme = if (darkTheme) {
+                darkColorScheme(
                     primary = Accent,
-                    background = Bg,
-                    surface = SurfaceColor,
-                    onBackground = TextColor,
-                    onSurface = TextColor,
+                    background = palette.bg,
+                    surface = palette.surface,
+                    onBackground = palette.text,
+                    onSurface = palette.text,
                 )
-            ) {
-                Surface(modifier = Modifier.fillMaxSize(), color = Bg) {
-                    App(repository)
+            } else {
+                lightColorScheme(
+                    primary = Accent,
+                    background = palette.bg,
+                    surface = palette.surface,
+                    onBackground = palette.text,
+                    onSurface = palette.text,
+                )
+            }
+            MaterialTheme(colorScheme = scheme) {
+                CompositionLocalProvider(LocalPalette provides palette) {
+                    Surface(modifier = Modifier.fillMaxSize(), color = palette.bg) {
+                        App(
+                            repository = repository,
+                            darkTheme = darkTheme,
+                            onToggleTheme = {
+                                darkTheme = !darkTheme
+                                prefs.edit().putBoolean("dark_theme", darkTheme).apply()
+                            },
+                        )
+                    }
                 }
             }
         }
@@ -83,12 +130,14 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun App(repository: DividendRepository) {
+private fun App(repository: DividendRepository, darkTheme: Boolean, onToggleTheme: () -> Unit) {
     var screen by remember { mutableStateOf(Screen.HOME) }
     val positions = remember { mutableStateListOf<Position>().apply { addAll(repository.demoPositions()) } }
 
     Column(modifier = Modifier.fillMaxSize()) {
         TopBar(
+            darkTheme = darkTheme,
+            onToggleTheme = onToggleTheme,
             onCabinet = { screen = Screen.CABINET },
             onForecast = { screen = Screen.FORECAST },
             onHome = { screen = Screen.HOME },
@@ -142,28 +191,39 @@ private fun App(repository: DividendRepository) {
 }
 
 @Composable
-private fun TopBar(onCabinet: () -> Unit, onForecast: () -> Unit, onHome: () -> Unit) {
+private fun TopBar(
+    darkTheme: Boolean,
+    onToggleTheme: () -> Unit,
+    onCabinet: () -> Unit,
+    onForecast: () -> Unit,
+    onHome: () -> Unit,
+) {
+    val palette = LocalPalette.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(SurfaceColor)
+            .background(palette.surface)
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         TextButton(onClick = onHome) {
-            Text("Dividend Tracker", color = TextColor, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+            Text("Dividend Tracker", color = palette.text, fontWeight = FontWeight.Bold, fontSize = 18.sp)
         }
-        Row {
+        Row(verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = onCabinet) { Text("Cabinet", color = Accent) }
             TextButton(onClick = onForecast) { Text("Forecast", color = Accent) }
+            OutlinedButton(onClick = onToggleTheme) {
+                Text(if (darkTheme) "Light" else "Dark", color = palette.text)
+            }
         }
     }
 }
 
 @Composable
 private fun HomeScreen(onGuest: () -> Unit, onSignIn: () -> Unit, onRegister: () -> Unit) {
-    Card(colors = CardDefaults.cardColors(containerColor = SurfaceColor)) {
+    val palette = LocalPalette.current
+    Card(colors = CardDefaults.cardColors(containerColor = palette.surface)) {
         Column(modifier = Modifier.padding(20.dp)) {
             Text("See your dividends coming", fontSize = 24.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(8.dp))
@@ -171,7 +231,7 @@ private fun HomeScreen(onGuest: () -> Unit, onSignIn: () -> Unit, onRegister: ()
                 "Enter tickers and quantities, get a payout forecast for the " +
                     "next 3, 6 or 12 months. Declared payouts in green, " +
                     "estimated ones in yellow.",
-                color = Muted,
+                color = palette.muted,
             )
             Spacer(Modifier.height(16.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -185,7 +245,7 @@ private fun HomeScreen(onGuest: () -> Unit, onSignIn: () -> Unit, onRegister: ()
             Spacer(Modifier.height(12.dp))
             Text(
                 "Guests see a demo portfolio. Registering saves your combination.",
-                color = Muted, fontSize = 13.sp,
+                color = palette.muted, fontSize = 13.sp,
             )
         }
     }
@@ -198,11 +258,12 @@ private fun PlaceholderScreen(
     onBack: () -> Unit,
     onGuest: () -> Unit,
 ) {
-    Card(colors = CardDefaults.cardColors(containerColor = SurfaceColor)) {
+    val palette = LocalPalette.current
+    Card(colors = CardDefaults.cardColors(containerColor = palette.surface)) {
         Column(modifier = Modifier.padding(20.dp)) {
             Text(title, fontSize = 22.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(8.dp))
-            Text(text, color = Muted)
+            Text(text, color = palette.muted)
             Spacer(Modifier.height(16.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Button(
@@ -223,6 +284,7 @@ private fun CabinetScreen(
     onQuantity: (String, Int) -> Unit,
     onForecast: () -> Unit,
 ) {
+    val palette = LocalPalette.current
     var pendingDelete by remember { mutableStateOf<Position?>(null) }
     val startMonth = remember { Calendar.getInstance().get(Calendar.MONTH) }
 
@@ -234,16 +296,16 @@ private fun CabinetScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text("Cabinet", fontSize = 24.sp, fontWeight = FontWeight.Bold)
-                Text("Demo portfolio", color = Muted, fontSize = 13.sp)
+                Text("Demo portfolio", color = palette.muted, fontSize = 13.sp)
             }
             Text(
                 "Demo prices. Changes are not saved for guests.",
-                color = Muted, fontSize = 13.sp,
+                color = palette.muted, fontSize = 13.sp,
             )
             Spacer(Modifier.height(6.dp))
         }
         item {
-            Card(colors = CardDefaults.cardColors(containerColor = Surface2)) {
+            Card(colors = CardDefaults.cardColors(containerColor = palette.surface2)) {
                 Column(modifier = Modifier.padding(14.dp)) {
                     Text(
                         "Current market value: $" + money(positions.sumOf { it.value }),
@@ -252,7 +314,7 @@ private fun CabinetScreen(
                     Text(
                         "Expected dividends / year: $" +
                             money(positions.sumOf { it.annualDividends }),
-                        color = Muted,
+                        color = palette.muted,
                     )
                     Spacer(Modifier.height(10.dp))
                     Button(
@@ -263,7 +325,7 @@ private fun CabinetScreen(
             }
         }
         items(positions, key = { it.symbol }) { p ->
-            Card(colors = CardDefaults.cardColors(containerColor = SurfaceColor)) {
+            Card(colors = CardDefaults.cardColors(containerColor = palette.surface)) {
                 Column(modifier = Modifier.padding(14.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -271,14 +333,14 @@ private fun CabinetScreen(
                     ) {
                         Column {
                             Text(p.symbol, fontWeight = FontWeight.Bold)
-                            Text(p.name, color = Muted, fontSize = 12.sp)
+                            Text(p.name, color = palette.muted, fontSize = 12.sp)
                         }
                         Column(horizontalAlignment = Alignment.End) {
                             Text("$" + money(p.value), fontWeight = FontWeight.Bold)
                             Text(
                                 "Price $" + money(p.price) + " (" + p.priceDate + ") · yield " +
                                     String.format(Locale.US, "%.1f", p.yieldPct) + "%",
-                                color = Muted, fontSize = 12.sp,
+                                color = palette.muted, fontSize = 12.sp,
                             )
                         }
                     }
@@ -323,7 +385,7 @@ private fun CabinetScreen(
         item {
             Text(
                 "Demo data, not investment advice. Prices show the date they are actual for.",
-                color = Muted, fontSize = 12.sp,
+                color = palette.muted, fontSize = 12.sp,
                 modifier = Modifier.padding(vertical = 4.dp),
             )
         }
@@ -349,6 +411,7 @@ private fun CabinetScreen(
 
 @Composable
 private fun ForecastScreen(positions: List<Position>) {
+    val palette = LocalPalette.current
     var months by remember { mutableStateOf(6) }
     val payouts = remember(positions.toList(), months) { forecastPayouts(positions, months) }
     val startMonth = remember { Calendar.getInstance().get(Calendar.MONTH) }
@@ -379,12 +442,12 @@ private fun ForecastScreen(positions: List<Position>) {
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Box(Modifier.size(10.dp).clip(CircleShape).background(Accent))
-                Text("Declared", color = Muted, fontSize = 13.sp)
+                Text("Declared", color = palette.muted, fontSize = 13.sp)
                 Box(Modifier.size(10.dp).clip(CircleShape).background(Estimated))
-                Text("Estimated from history", color = Muted, fontSize = 13.sp)
+                Text("Estimated from history", color = palette.muted, fontSize = 13.sp)
             }
             Spacer(Modifier.height(8.dp))
-            Card(colors = CardDefaults.cardColors(containerColor = SurfaceColor)) {
+            Card(colors = CardDefaults.cardColors(containerColor = palette.surface)) {
                 PayoutChart(payouts = payouts, months = months)
             }
             Spacer(Modifier.height(8.dp))
@@ -393,14 +456,14 @@ private fun ForecastScreen(positions: List<Position>) {
             val rows = payouts.filter { it.monthOffset == offset }
             val declared = rows.filter { it.declared }.sumOf { it.amount }
             val estimated = rows.filter { !it.declared }.sumOf { it.amount }
-            Card(colors = CardDefaults.cardColors(containerColor = SurfaceColor)) {
+            Card(colors = CardDefaults.cardColors(containerColor = palette.surface)) {
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(14.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text(MONTH_NAMES[(startMonth + offset) % 12], fontWeight = FontWeight.Bold)
-                    Text("declared " + money(declared), color = Muted, fontSize = 13.sp)
-                    Text("estimated " + money(estimated), color = Muted, fontSize = 13.sp)
+                    Text("declared " + money(declared), color = palette.muted, fontSize = 13.sp)
+                    Text("estimated " + money(estimated), color = palette.muted, fontSize = 13.sp)
                     Text("$" + money(declared + estimated), fontWeight = FontWeight.Bold)
                 }
             }
@@ -418,8 +481,9 @@ private fun ForecastScreen(positions: List<Position>) {
  */
 @Composable
 private fun PayoutChart(payouts: List<Payout>, months: Int) {
+    val palette = LocalPalette.current
     if (payouts.isEmpty()) {
-        Text("No payouts in this horizon.", color = Muted, modifier = Modifier.padding(16.dp))
+        Text("No payouts in this horizon.", color = palette.muted, modifier = Modifier.padding(16.dp))
         return
     }
     val cal = remember { Calendar.getInstance() }
@@ -492,12 +556,12 @@ private fun PayoutChart(payouts: List<Payout>, months: Int) {
             fun y(amount: Double) = baseline - (amount / scaleMax).toFloat() * plotH
 
             val labelPaint = android.graphics.Paint().apply {
-                color = Muted.toArgb()
+                color = palette.muted.toArgb()
                 textSize = 12.dp.toPx()
                 isAntiAlias = true
             }
             val monthPaint = android.graphics.Paint().apply {
-                color = TextColor.toArgb()
+                color = palette.text.toArgb()
                 textSize = 15.dp.toPx()
                 isAntiAlias = true
                 typeface = android.graphics.Typeface.DEFAULT_BOLD
@@ -509,7 +573,7 @@ private fun PayoutChart(payouts: List<Payout>, months: Int) {
                 val amount = scaleMax * i / gridSteps
                 val gy = y(amount)
                 drawLine(
-                    color = if (i == 0) Muted else Surface2,
+                    color = if (i == 0) palette.muted else palette.surface2,
                     start = Offset(leftPad, gy),
                     end = Offset(leftPad + plotW, gy),
                     strokeWidth = if (i == 0) 2f else 1.5f,
@@ -528,7 +592,7 @@ private fun PayoutChart(payouts: List<Payout>, months: Int) {
                 val mx = x(monthStart[offset].toFloat())
                 if (offset > 0) {
                     drawLine(
-                        color = Surface2,
+                        color = palette.surface2,
                         start = Offset(mx, topPad),
                         end = Offset(mx, baseline),
                         strokeWidth = 1.5f,
@@ -591,7 +655,7 @@ private fun PayoutChart(payouts: List<Payout>, months: Int) {
         }
         Text(
             aggregation + " Total: $" + money(payouts.sumOf { it.amount }),
-            color = Muted, fontSize = 13.sp,
+            color = palette.muted, fontSize = 13.sp,
         )
     }
 }
